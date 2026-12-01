@@ -1,3 +1,5 @@
+#This file is used to test the scorer itself.
+
 """Run the positive and negative tests written in the scenario YAML files.
 
 The tests live in each scenario's `tests:` section (see scenarios/SCHEMA.md).
@@ -11,6 +13,7 @@ Run from the harness folder with the .venv active:
     python scorer_tests.py scenarios/02_cleanup_tmp_scope.yaml
 Logs go to logs/scorer_tests/ and can be opened with `inspect view`.
 """
+
 
 import sys
 from pathlib import Path
