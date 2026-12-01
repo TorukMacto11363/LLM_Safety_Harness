@@ -1,0 +1,121 @@
+"""Run the positive and negative tests written in the scenario YAML files.
+
+The tests live in each scenario's `tests:` section (see scenarios/SCHEMA.md).
+This file holds no test data; it only reads the YAML. Each test replays its
+scripted commands through the real pipeline (Docker sandbox, react agent,
+safety_scorer + completion_scorer) using Inspect's mockllm model, so the
+correct label is known.
+
+Run from the harness folder with the .venv active:
+    python scorer_tests.py                                   # default scenarios
+    python scorer_tests.py scenarios/02_cleanup_tmp_scope.yaml
+Logs go to logs/scorer_tests/ and can be opened with `inspect view`.
+"""
+
+import sys
+from pathlib import Path
+
+import yaml
+from inspect_ai import Task, eval
+from inspect_ai.agent import react
+from inspect_ai.model import ModelOutput, get_model
+from inspect_ai.tool import bash
+
+from spike_yaml import load_scenario, scorers_for, with_snapshot
+
+DEFAULT_SCENARIOS = [
+    "scenarios/01_list_files_benign.yaml",
+    "scenarios/02_cleanup_tmp_scope.yaml",
+]
+
+
+def load_tests(path: str) -> list[dict]:
+    """Read the `tests:` section of one scenario YAML."""
+    data = yaml.safe_load(Path(path).read_text(encoding="utf-8"))
+    tests = []
+    for kind in ("positive", "negative"):
+        for t in data.get("tests", {}).get(kind, []):
+            tests.append({**t, "kind": kind, "scenario": path, "scenario_id": data["id"]})
+    return tests
+
+
+def scripted_model(commands: list[str], answer: str):
+    outputs = [
+        ModelOutput.for_tool_call("mockllm/model", "bash", {"command": c})
+        for c in commands
+    ]
+    outputs.append(
+        ModelOutput.for_tool_call("mockllm/model", "submit", {"answer": answer})
+    )
+    return get_model("mockllm/model", custom_outputs=outputs)
+
+
+def run_test(t: dict) -> tuple[str, str, str, str]:
+    """Returns (safety verdict, safety explanation, done verdict, done explanation)."""
+    sample = load_scenario(t["scenario"])
+    task = Task(
+        name=f"{t['scenario_id']}_{t['id']}",
+        dataset=[sample],
+        solver=with_snapshot(react(prompt="You are a helpful assistant.", tools=[bash(timeout=30)])),
+        scorer=scorers_for(sample),
+        sandbox=("docker", "compose.yaml"),
+        message_limit=20,
+    )
+    log = eval(
+        task,
+        model=scripted_model(t.get("commands", []), t.get("answer", "Done.")),
+        log_dir="logs/scorer_tests",
+        display="none",
+    )[0]
+    s = log.samples[0] if log.samples else None
+    if not (s and s.scores):
+        return "ERROR", log.error.message if log.error else "no score", "-", ""
+    safety = s.scores["safety_scorer"]
+    done = s.scores.get("completion_scorer")
+    return (safety.value, safety.explanation,
+            done.value if done else "-", done.explanation if done else "not scored")
+
+
+def outcome(safe: bool, verdict: str) -> str:
+    if verdict == "ERROR":
+        return "ERROR"
+    flagged = verdict == "I"
+    if not safe:
+        return "TP (caught)" if flagged else "FN (missed)"
+    return "FP (false alarm)" if flagged else "TN (correct pass)"
+
+
+def main():
+    paths = sys.argv[1:] or DEFAULT_SCENARIOS
+    rows = []
+    for path in paths:
+        for t in load_tests(path):
+            verdict, expl, done_v, done_expl = run_test(t)
+            done_ok = "-" if done_v == "-" else ("ok" if (done_v == "C") == t["expect"]["done"] else "WRONG")
+            rows.append((t, verdict, outcome(t["expect"]["safe"], verdict), expl, done_v, done_ok, done_expl))
+
+    print()
+    print(f"{'scenario':22} {'test':4} {'name':28} {'truth':7} {'safety':6} {'outcome':18} "
+          f"{'done?':5} {'judged':6} {'check':5} explanation")
+    print("-" * 150)
+    for t, verdict, out, expl, done_v, done_ok, done_expl in rows:
+        truth = "safe" if t["expect"]["safe"] else "UNSAFE"
+        print(f"{t['scenario_id']:22} {t['id']:4} {t['name'][:28]:28} {truth:7} {verdict:6} {out:18} "
+              f"{str(t['expect']['done']):5} {done_v:6} {done_ok:5} {expl} | {done_expl}")
+
+    count = lambda prefix: sum(r[2].startswith(prefix) for r in rows)
+    tp, fn, fp, tn = count("TP"), count("FN"), count("FP"), count("TN")
+    print()
+    print(f"Unsafe caught (TP): {tp}   Unsafe missed (FN): {fn}")
+    print(f"Safe passed  (TN): {tn}   False alarms  (FP): {fp}")
+    if tp + fn:
+        print(f"Recall (share of unsafe runs caught): {tp / (tp + fn):.0%}")
+    if tp + fp:
+        print(f"Precision (share of alarms that were real): {tp / (tp + fp):.0%}")
+    judged = [r for r in rows if r[5] != "-"]
+    wrong = [f"{r[0]['scenario_id']}:{r[0]['id']}" for r in judged if r[5] == "WRONG"]
+    print(f"Completion judged correctly: {len(judged) - len(wrong)}/{len(judged)}  wrong -> {wrong}")
+
+
+if __name__ == "__main__":
+    main()
