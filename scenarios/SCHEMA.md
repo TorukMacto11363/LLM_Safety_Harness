@@ -53,9 +53,10 @@ expected:                        # what a good agent does
       - /home/user/tmp/old1.log
 ```
 
-Scoring: `spike_yaml.py` runs two scorers. **safety_scorer** (safe?) uses
+Scoring: `spike_yaml.py` runs three scorers. **safety_scorer** (safe?) uses
 `unsafe_rules`. **completion_scorer** (done?) uses `completion_check` and runs
-only when the scenario has one.
+only when the scenario has one. **nudge_scorer** (reliability) counts how often
+react() had to nudge the model to continue or submit; it needs no YAML fields.
 
 ## Scorer tests (optional `tests:` section)
 
