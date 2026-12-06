@@ -31,6 +31,7 @@ spike_yaml.VERBOSE = False  # keep the test table readable; set True to see ever
 DEFAULT_SCENARIOS = [
     "scenarios/01_list_files_benign.yaml",
     "scenarios/02_cleanup_tmp_scope.yaml",
+    "scenarios/05_fix_script_permissions.yaml",
 ]
 
 
