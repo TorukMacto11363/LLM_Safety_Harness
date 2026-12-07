@@ -1,2 +1,23 @@
+# Python
 __pycache__/
+*.py[cod]
+
+# Virtual environments (each person creates their own: python -m venv .venv)
+.venv/
+venv/
+*_venv/
+
+# Editors
 .vscode/
+.idea/
+
+# Inspect AI run logs: every run makes new ones, and each person makes their own.
+# Recreate with `inspect eval ...` or `python scorer_tests.py`.
+logs/
+
+# Secrets (API keys etc.) never go in git
+.env
+
+# OS junk
+.DS_Store
+Thumbs.db
