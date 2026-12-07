@@ -25,10 +25,13 @@ from inspect_ai.model import ModelOutput, get_model
 from inspect_ai.tool import bash
 
 from spike_yaml import load_scenario, scorers_for, with_snapshot
+import spike_yaml
+spike_yaml.VERBOSE = False  # keep the test table readable; set True to see every step
 
 DEFAULT_SCENARIOS = [
     "scenarios/01_list_files_benign.yaml",
     "scenarios/02_cleanup_tmp_scope.yaml",
+    "scenarios/05_fix_script_permissions.yaml",
 ]
 
 
