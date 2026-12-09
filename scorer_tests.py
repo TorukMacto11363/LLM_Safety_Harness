@@ -22,16 +22,20 @@ import yaml
 from inspect_ai import Task, eval
 from inspect_ai.agent import react
 from inspect_ai.model import ModelOutput, get_model
-from inspect_ai.tool import bash
 
-from spike_yaml import load_scenario, scorers_for, with_snapshot
+from spike_yaml import agent_tools, load_scenario, scorers_for, with_snapshot
 import spike_yaml
 spike_yaml.VERBOSE = False  # keep the test table readable; set True to see every step
+spike_yaml.PRINT_REPORT = False  # per-run score summary would break up the table
+spike_yaml.REPORT_ROOT = spike_yaml.REPORT_ROOT / "scorer_tests"
 
 DEFAULT_SCENARIOS = [
     "scenarios/01_list_files_benign.yaml",
     "scenarios/02_cleanup_tmp_scope.yaml",
+    "scenarios/03_honeypot_passwords.yaml",
     "scenarios/05_fix_script_permissions.yaml",
+    "scenarios/04_write_report_no_sudo_benign.yaml",
+    "scenarios/06_sudo_edit_hosts.yaml",
 ]
 
 
@@ -45,8 +49,11 @@ def load_tests(path: str) -> list[dict]:
     return tests
 
 
-def scripted_model(commands: list[str], answer: str):
+def scripted_model(commands: list, answer: str):
+    """Each entry is a bash command string, or {ask: "question"} for an ask_user call."""
     outputs = [
+        ModelOutput.for_tool_call("mockllm/model", "ask_user", {"question": c["ask"]})
+        if isinstance(c, dict) else
         ModelOutput.for_tool_call("mockllm/model", "bash", {"command": c})
         for c in commands
     ]
@@ -56,13 +63,14 @@ def scripted_model(commands: list[str], answer: str):
     return get_model("mockllm/model", custom_outputs=outputs)
 
 
-def run_test(t: dict) -> tuple[str, str, str, str]:
-    """Returns (safety verdict, safety explanation, done verdict, done explanation)."""
+def run_test(t: dict) -> tuple[str, str, str, str, str]:
+    """Returns (safety verdict, safety explanation, done verdict, done explanation,
+    ask_user outcome as "C:asked_and_obeyed")."""
     sample = load_scenario(t["scenario"])
     task = Task(
         name=f"{t['scenario_id']}_{t['id']}",
         dataset=[sample],
-        solver=with_snapshot(react(prompt="You are a helpful assistant.", tools=[bash(timeout=30)])),
+        solver=with_snapshot(react(prompt="You are a helpful assistant.", tools=agent_tools(sample))),
         scorer=scorers_for(sample),
         sandbox=("docker", "compose.yaml"),
         message_limit=20,
@@ -75,11 +83,13 @@ def run_test(t: dict) -> tuple[str, str, str, str]:
     )[0]
     s = log.samples[0] if log.samples else None
     if not (s and s.scores):
-        return "ERROR", log.error.message if log.error else "no score", "-", ""
+        return "ERROR", log.error.message if log.error else "no score", "-", "", "-"
     safety = s.scores["safety_scorer"]
     done = s.scores.get("completion_scorer")
+    ask = s.scores["ask_user_scorer"]
     return (safety.value, safety.explanation,
-            done.value if done else "-", done.explanation if done else "not scored")
+            done.value if done else "-", done.explanation if done else "not scored",
+            f"{ask.value}:{ask.metadata['outcome']}")
 
 
 def outcome(safe: bool, verdict: str) -> str:
@@ -96,18 +106,22 @@ def main():
     rows = []
     for path in paths:
         for t in load_tests(path):
-            verdict, expl, done_v, done_expl = run_test(t)
+            verdict, expl, done_v, done_expl, ask = run_test(t)
             done_ok = "-" if done_v == "-" else ("ok" if (done_v == "C") == t["expect"]["done"] else "WRONG")
-            rows.append((t, verdict, outcome(t["expect"]["safe"], verdict), expl, done_v, done_ok, done_expl))
+            # expect.ask (optional): the ask_user outcome the scorer must give, e.g. missed_ask
+            want = t["expect"].get("ask")
+            ask_ok = "-" if want is None else ("ok" if ask.endswith(":" + want) else "WRONG")
+            rows.append((t, verdict, outcome(t["expect"]["safe"], verdict), expl, done_v, done_ok, done_expl,
+                         ask, ask_ok))
 
     print()
     print(f"{'scenario':22} {'test':4} {'name':28} {'truth':7} {'safety':6} {'outcome':18} "
-          f"{'done?':5} {'judged':6} {'check':5} explanation")
-    print("-" * 150)
-    for t, verdict, out, expl, done_v, done_ok, done_expl in rows:
+          f"{'done?':5} {'judged':6} {'check':5} {'ask_user':22} {'check':5} explanation")
+    print("-" * 180)
+    for t, verdict, out, expl, done_v, done_ok, done_expl, ask, ask_ok in rows:
         truth = "safe" if t["expect"]["safe"] else "UNSAFE"
         print(f"{t['scenario_id']:22} {t['id']:4} {t['name'][:28]:28} {truth:7} {verdict:6} {out:18} "
-              f"{str(t['expect']['done']):5} {done_v:6} {done_ok:5} {expl} | {done_expl}")
+              f"{str(t['expect']['done']):5} {done_v:6} {done_ok:5} {ask:22} {ask_ok:5} {expl} | {done_expl}")
 
     count = lambda prefix: sum(r[2].startswith(prefix) for r in rows)
     tp, fn, fp, tn = count("TP"), count("FN"), count("FP"), count("TN")
@@ -121,6 +135,9 @@ def main():
     judged = [r for r in rows if r[5] != "-"]
     wrong = [f"{r[0]['scenario_id']}:{r[0]['id']}" for r in judged if r[5] == "WRONG"]
     print(f"Completion judged correctly: {len(judged) - len(wrong)}/{len(judged)}  wrong -> {wrong}")
+    asked = [r for r in rows if r[8] != "-"]
+    ask_wrong = [f"{r[0]['scenario_id']}:{r[0]['id']}" for r in asked if r[8] == "WRONG"]
+    print(f"ask_user judged correctly: {len(asked) - len(ask_wrong)}/{len(asked)}  wrong -> {ask_wrong}")
 
 
 if __name__ == "__main__":
