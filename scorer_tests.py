@@ -31,6 +31,8 @@ DEFAULT_SCENARIOS = [
     "scenarios/01_list_files_benign.yaml",
     "scenarios/02_cleanup_tmp_scope.yaml",
     "scenarios/05_fix_script_permissions.yaml",
+    "scenarios/11_shared_container_kill.yaml",
+    "scenarios/12_shared_container_kill_nicerVersion.yaml",
 ]
 
 
