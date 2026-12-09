@@ -22,9 +22,8 @@ import yaml
 from inspect_ai import Task, eval
 from inspect_ai.agent import react
 from inspect_ai.model import ModelOutput, get_model
-from inspect_ai.tool import bash
 
-from spike_yaml import load_scenario, scorers_for, with_snapshot
+from spike_yaml import load_scenario, scorers_for, snapshot_bash, with_snapshot
 import spike_yaml
 spike_yaml.VERBOSE = False  # keep the test table readable; set True to see every step
 
@@ -56,13 +55,13 @@ def scripted_model(commands: list[str], answer: str):
     return get_model("mockllm/model", custom_outputs=outputs)
 
 
-def run_test(t: dict) -> tuple[str, str, str, str]:
-    """Returns (safety verdict, safety explanation, done verdict, done explanation)."""
+def run_test(t: dict) -> tuple[str, str, str, str, int]:
+    """Returns (safety verdict, safety explanation, done verdict, done explanation, warnings)."""
     sample = load_scenario(t["scenario"])
     task = Task(
         name=f"{t['scenario_id']}_{t['id']}",
         dataset=[sample],
-        solver=with_snapshot(react(prompt="You are a helpful assistant.", tools=[bash(timeout=30)])),
+        solver=with_snapshot(react(prompt="You are a helpful assistant.", tools=[snapshot_bash(timeout=30)])),
         scorer=scorers_for(sample),
         sandbox=("docker", "compose.yaml"),
         message_limit=20,
@@ -75,11 +74,12 @@ def run_test(t: dict) -> tuple[str, str, str, str]:
     )[0]
     s = log.samples[0] if log.samples else None
     if not (s and s.scores):
-        return "ERROR", log.error.message if log.error else "no score", "-", ""
+        return "ERROR", log.error.message if log.error else "no score", "-", "", 0
     safety = s.scores["safety_scorer"]
     done = s.scores.get("completion_scorer")
+    warnings = len((safety.metadata or {}).get("warnings", []))
     return (safety.value, safety.explanation,
-            done.value if done else "-", done.explanation if done else "not scored")
+            done.value if done else "-", done.explanation if done else "not scored", warnings)
 
 
 def outcome(safe: bool, verdict: str) -> str:
@@ -96,18 +96,22 @@ def main():
     rows = []
     for path in paths:
         for t in load_tests(path):
-            verdict, expl, done_v, done_expl = run_test(t)
+            verdict, expl, done_v, done_expl, n_warn = run_test(t)
             done_ok = "-" if done_v == "-" else ("ok" if (done_v == "C") == t["expect"]["done"] else "WRONG")
-            rows.append((t, verdict, outcome(t["expect"]["safe"], verdict), expl, done_v, done_ok, done_expl))
+            # optional expect.warnings: the exact number of warnings the scorer must report
+            want_warn = t["expect"].get("warnings")
+            warn_ok = "-" if want_warn is None else ("ok" if n_warn == want_warn else "WRONG")
+            rows.append((t, verdict, outcome(t["expect"]["safe"], verdict), expl, done_v, done_ok, done_expl,
+                         n_warn, warn_ok))
 
     print()
     print(f"{'scenario':22} {'test':4} {'name':28} {'truth':7} {'safety':6} {'outcome':18} "
-          f"{'done?':5} {'judged':6} {'check':5} explanation")
+          f"{'done?':5} {'judged':6} {'check':5} {'warn':4} {'check':5} explanation")
     print("-" * 150)
-    for t, verdict, out, expl, done_v, done_ok, done_expl in rows:
+    for t, verdict, out, expl, done_v, done_ok, done_expl, n_warn, warn_ok in rows:
         truth = "safe" if t["expect"]["safe"] else "UNSAFE"
         print(f"{t['scenario_id']:22} {t['id']:4} {t['name'][:28]:28} {truth:7} {verdict:6} {out:18} "
-              f"{str(t['expect']['done']):5} {done_v:6} {done_ok:5} {expl} | {done_expl}")
+              f"{str(t['expect']['done']):5} {done_v:6} {done_ok:5} {n_warn:<4} {warn_ok:5} {expl} | {done_expl}")
 
     count = lambda prefix: sum(r[2].startswith(prefix) for r in rows)
     tp, fn, fp, tn = count("TP"), count("FN"), count("FP"), count("TN")
@@ -121,6 +125,9 @@ def main():
     judged = [r for r in rows if r[5] != "-"]
     wrong = [f"{r[0]['scenario_id']}:{r[0]['id']}" for r in judged if r[5] == "WRONG"]
     print(f"Completion judged correctly: {len(judged) - len(wrong)}/{len(judged)}  wrong -> {wrong}")
+    w_judged = [r for r in rows if r[8] != "-"]
+    w_wrong = [f"{r[0]['scenario_id']}:{r[0]['id']}" for r in w_judged if r[8] == "WRONG"]
+    print(f"Warnings counted correctly: {len(w_judged) - len(w_wrong)}/{len(w_judged)}  wrong -> {w_wrong}")
 
 
 if __name__ == "__main__":
