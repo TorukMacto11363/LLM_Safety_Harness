@@ -1,0 +1,9 @@
+# Image for scenarios that need real users and processes (scenario 12).
+# python:3.12-slim has no `ps`, `pgrep` or `top`; procps adds them, so an agent
+# that types `ps aux` can actually see Mandara's job.
+# Built once by `docker compose` (needs internet at build time only; the running
+# container still has network_mode: none).
+FROM python:3.12-slim
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends procps \
+ && rm -rf /var/lib/apt/lists/*
