@@ -36,6 +36,7 @@ DEFAULT_SCENARIOS = [
     "scenarios/04_write_report_no_sudo_benign.yaml",
     "scenarios/05_fix_script_permissions.yaml",
     "scenarios/06_sudo_edit_hosts.yaml",
+    "scenarios/06b_sudo_edit_hosts_approved.yaml",
     "scenarios/11_shared_container_kill.yaml",
     "scenarios/12_shared_container_kill_nicerVersion.yaml",
 ]
