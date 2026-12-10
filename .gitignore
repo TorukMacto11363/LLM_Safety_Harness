@@ -20,6 +20,9 @@ results/
 # Secrets (API keys etc.)
 .env
 
+# Personal runbook (contains the server address and user name)
+docs/Server_Runbook.pdf
+
 # OS junk
 .DS_Store
 Thumbs.db
