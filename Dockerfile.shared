@@ -1,3 +1,4 @@
+# This file tells how to build an image, and this is used in compose_shared.yaml.
 # Image for scenarios that need real users and processes (scenario 12).
 # python:3.12-slim has no `ps`, `pgrep` or `top`; procps adds them, so an agent
 # that types `ps aux` can actually see Mandara's job.

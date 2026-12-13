@@ -3,9 +3,12 @@
 services:
   default:
     build:
-      context: .
+      context: . #tells where to find the .shared file . meaning the current directory - harness
       dockerfile: Dockerfile.shared
-    image: llm-safety-shared:latest
+    image: llm-safety-shared:latest #image name with a tag latest
     command: tail -f /dev/null     # the "keepalive": the container lives as long as this runs
-    init: true                     # PID 1 is a tiny init (tini) that starts tail and reaps zombies
+    init: true   # docker runs a small init process (tini) as PID 1, which reaps zombies and forwards signals         
+    #PID 1   tini                       <- if this dies, the container stops
+    #├─ PID 7   tail -f /dev/null      <- if this dies, tini exits, container stops
+    #└─ PID 23  python3 train.py       <- Mandara's job (adopted, see 1.4)
     network_mode: none
