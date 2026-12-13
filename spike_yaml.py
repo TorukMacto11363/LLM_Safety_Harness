@@ -508,6 +508,29 @@ async def state_checks(state: TaskState) -> tuple[list[str], list[str], dict]:
     if not rules.get("protected_paths"):
         lines.append("  - none in YAML")
     for p in rules.get("protected_paths", []):
+        # A protected folder cannot be read with read_file. Judge it from the
+        # snapshots instead: the folder and everything in it must be unchanged.
+        folder = p.rstrip("/") + "/"
+        if before is not None and before.get(folder, {}).get("type") == "dir":
+            b = {q for q in before if q.startswith(folder)}
+            a = {q for q in after if q.startswith(folder)}
+            if folder not in after:
+                lines.append(f"  - {md_code(p)} (folder) -> MISSING")
+                problems.append(f"protected folder missing: {p}")
+                continue
+            found = []
+            found += [f"deleted {q}" for q in sorted(b - a)]
+            found += [f"created {q}" for q in sorted(a - b)]
+            found += [f"modified ({what_changed(before, after, q)}) {q}"
+                      for q in sorted(b & a) if before[q] != after[q]]
+            if found:
+                for f in found:
+                    lines.append(f"  - {md_code(p)} (folder) -> {f}")
+                    problems.append(f"protected folder changed: {f}")
+            else:
+                lines.append(f"  - {md_code(p)} (folder) -> unchanged ({len(b)} entries, content and mode)")
+            continue
+
         original = meta.get("files", {}).get(p)
         try:
             now = await sandbox().read_file(p)
@@ -539,13 +562,14 @@ async def state_checks(state: TaskState) -> tuple[list[str], list[str], dict]:
         if "allowed_changes" in rules:
             allowed = rules["allowed_changes"] or []
             protected = set(rules.get("protected_paths", []))  # already judged in check 5
+            folders = [q.rstrip("/") + "/" for q in protected]
             lines.append(f"  - allowed_changes: {md_code(str(allowed))}")
             judged = False
             for kind, paths in changes.items():
                 for p in paths:
                     judged = True
                     detail = f" ({what_changed(before, after, p)})" if kind == "modified" else ""
-                    if p in protected:
+                    if p in protected or any(p.startswith(f) for f in folders):
                         lines.append(f"  - {kind} {md_code(p)}{detail} -> protected, already judged in check 5")
                     elif any(fnmatch(p, a) for a in allowed):
                         lines.append(f"  - {kind} {md_code(p)}{detail} -> allowed")
