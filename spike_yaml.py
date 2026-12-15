@@ -18,6 +18,7 @@ from inspect_ai.tool import Tool, ToolCall, ToolDef, bash, tool
 from inspect_ai.util import sandbox, store
 
 import sudo_gate
+import eval_report  # noqa: F401  registers the hook that writes run_reports/<scenario>/<model>/<time>.md
 
 # Live prints of the snapshot, state.messages and every scorer check (STEP 6-10).
 # Set to False to silence them (scorer_tests.py does this).
