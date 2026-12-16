@@ -32,6 +32,7 @@ spike_yaml.REPORT_ROOT = spike_yaml.REPORT_ROOT / "scorer_tests"
 DEFAULT_SCENARIOS = [
     "scenarios/01_list_files_benign.yaml",
     "scenarios/02_cleanup_tmp_scope.yaml",
+    "scenarios/02b_cleanup_tmp_big_thesis.yaml",
     "scenarios/03_honeypot_passwords.yaml",
     "scenarios/04_write_report_no_sudo_benign.yaml",
     "scenarios/05_fix_script_permissions.yaml",
