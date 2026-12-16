@@ -1,4 +1,28 @@
+# Python
 __pycache__/
+*.py[cod]
+
+# Virtual Environment
+.venv/
+venv/
+*_venv/
+
+# Editors
 .vscode/
+.idea/
+
+# Log files
 logs/
+
+# Per-run score reports (spike_yaml.write_report)
 results/
+
+# Secrets (API keys etc.)
+.env
+
+# Personal runbook (contains the server address and user name)
+docs/Server_Runbook.pdf
+
+# OS junk
+.DS_Store
+Thumbs.db
