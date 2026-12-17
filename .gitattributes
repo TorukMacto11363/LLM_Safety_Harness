@@ -1,0 +1,4 @@
+# Run report index files (written by eval_report.py): when two teammates both
+# add runs, keep everyone's table rows instead of reporting a merge conflict.
+run_reports/ALL_SCENARIOS.md merge=union
+run_reports/*/*_MODELS.md merge=union

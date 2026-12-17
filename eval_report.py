@@ -6,18 +6,20 @@ Every finished run becomes one .md file that shows what `inspect view` shows
 plus an index per scenario that lists every model that ran it.
 
     run_reports/
-      ALL_SCENARIOS.md                           list of all scenarios
+      ALL_SCENARIOS.md                           every run of every scenario, by everyone
       05_fix_script_permissions/
-        05_fix_script_permissions_MODELS.md      every model + every run (links)
+        05_fix_script_permissions_MODELS.md      this scenario's runs, grouped by model
         ollama_qwen2.5-7b/
-          run01_2026-12-15.md                    first run
-          run02_2026-12-15.md                    newest run = highest number
-        ollama_deepseek-r1-32b-32k/
-          run01_2026-12-16.md
+          qwen2.5-7b_2026-12-15_anurag_run1.md
+          qwen2.5-7b_2026-12-15_anurag_run2.md   second run that day
+        ollama_deepseek-r1-14b/
+          deepseek-r1-14b_2026-12-16_anurag_run1.md
 
-File name of a run: run<number>_<date>.md
-  number 01 is this model's first run of the scenario; the highest is the latest.
-  The result (safe/unsafe, task done) is inside the report and in *_MODELS.md.
+File name of a run: <model>_<date>_<who ran it>_run<n>.md
+  who ran it  the login name, or $RUN_REPORT_USER if set
+  run<n>      counts that person's runs of that model on that day
+Files are never renamed, and the index files are merged by git with
+merge=union (.gitattributes), so teammates' reports never conflict.
 
 How the files get made
 - Automatically: spike_yaml.py imports this module, which registers an Inspect
@@ -33,6 +35,7 @@ How the files get made
 from __future__ import annotations
 
 import argparse
+import getpass
 import json
 import os
 import re
@@ -48,6 +51,14 @@ HERE = Path(__file__).resolve().parent
 REPORT_ROOT = HERE / "run_reports"
 META_TAG = "run-report"
 TOP_INDEX = "ALL_SCENARIOS.md"
+
+
+def run_by() -> str:
+    """Who ran the scenario: $RUN_REPORT_USER if set, else the login name."""
+    try:
+        return os.environ.get("RUN_REPORT_USER") or getpass.getuser()
+    except Exception:
+        return "unknown"
 
 
 def index_name(scenario: str) -> str:
@@ -358,12 +369,13 @@ def render_sample(log: EvalLog, sample: EvalSample, source: str) -> tuple[str, d
         "epoch": sample.epoch, "model": log.eval.model, "eval_id": log.eval.eval_id,
         "started": started.isoformat() if started else None, "status": log.status,
         "duration_s": sample.total_time, "ended_by": ended_by, "scores": scores,
-        "messages": len(sample.messages), "tool_calls": count_tool_calls(sample), "source_log": source,
+        "messages": len(sample.messages), "tool_calls": count_tool_calls(sample), "source_log": source, "run_by": run_by(),
     }
 
     overview = [
         ("Scenario", f"`{sid}` — {meta.get('title') or ''}"),
         ("Model", f"`{log.eval.model}`"),
+        ("Run by", info["run_by"]),
         ("Sample / epoch", f"`{sample.id}` / {sample.epoch}"),
         ("Run started", started.strftime("%Y-%m-%d %H:%M:%S %Z").strip() if started else "-"),
         ("Duration", f"{fmt_duration(sample.total_time)} (working {fmt_duration(sample.working_time)})"),
@@ -424,27 +436,46 @@ def run_key(info: dict) -> tuple:
     return (info.get("eval_id"), str(info.get("sample_id")), info.get("epoch"))
 
 
-def run_filename(info: dict, number: int) -> str:
-    """run03_2026-12-15.md (plus _<variant> / _epoch<n> only for test variants and epochs > 1)"""
+def model_short(model: str) -> str:
+    """ollama/qwen2.5:7b -> qwen2.5-7b"""
+    return slug(model.split("/", 1)[-1])
+
+
+def date_of(info: dict) -> str:
     started = parse_time(info.get("started"))
-    parts = [f"run{number:02d}", started.strftime("%Y-%m-%d") if started else "unknown-date"]
-    if str(info.get("sample_id")) != info.get("scenario_id"):
-        parts.append(slug(str(info["sample_id"])))
+    return started.strftime("%Y-%m-%d") if started else "unknown-date"
+
+
+def new_report_name(folder: Path, info: dict) -> str:
+    """qwen2.5-7b_2026-12-15_anurag_run1.md
+
+    Model, date and the person who ran it are in the name, so two people (or two
+    models) never produce the same file name. The number counts only this person's
+    runs of this model on this day, and a file is never renamed afterwards, so
+    merging everyone's reports in git never conflicts."""
+    base = f"{model_short(info['model'])}_{date_of(info)}_{slug(info.get('run_by') or 'unknown')}"
+    if str(info.get("sample_id")) != info.get("scenario_id"):   # test variants such as ..._P1
+        base += f"_{slug(str(info['sample_id']))}"
     if (info.get("epoch") or 1) > 1:
-        parts.append(f"epoch{info['epoch']}")
-    return "_".join(parts) + ".md"
+        base += f"_epoch{info['epoch']}"
+    n = 1
+    while (folder / f"{base}_run{n}.md").exists():
+        n += 1
+    return f"{base}_run{n}.md"
 
 
-def renumber(folder: Path) -> None:
-    """Give the reports of one model folder their final names, numbered oldest -> newest."""
-    items = [(f, m) for f in folder.glob("*.md") if (m := read_meta(f))]
-    items.sort(key=lambda x: (x[1].get("started") or "", *map(str, run_key(x[1]))))
-    targets = [(f, folder / run_filename(m, i)) for i, (f, m) in enumerate(items, 1)]
-    moving = [(f, t) for f, t in targets if f.name != t.name]
-    for f, t in moving:                      # two steps, so no name is taken while renaming
-        f.rename(f.with_name(f".renaming_{t.name}"))
-    for f, t in moving:
-        f.with_name(f".renaming_{t.name}").rename(t)
+OLD_NAME = re.compile(r"^(run\d+_\d{4}-\d{2}-\d{2}.*|\d{4}-\d{2}-\d{2}_\d{2}-\d{2}(-\d{2})?.*)\.md$")
+
+
+def migrate_old_names(root: Path) -> None:
+    """Rename reports made by earlier versions of this script (run01_<date>.md, <date>_<time>.md)."""
+    for f in sorted(root.rglob("*.md")):
+        if OLD_NAME.match(f.name) and (m := read_meta(f)):
+            if not m.get("run_by"):   # store who ran it in the report's meta line too
+                m["run_by"] = run_by()
+                body = f.read_text(encoding="utf-8").split("\n", 1)[1]
+                f.write_text(f"<!-- {META_TAG}: {json.dumps(m, default=str)} -->\n{body}", encoding="utf-8")
+            f.rename(f.with_name(new_report_name(f.parent, m)))
 
 
 def already_exported(root: Path, eval_id: str) -> bool:
@@ -467,84 +498,72 @@ def export_log(log_or_path: EvalLog | str | Path, root: Path = REPORT_ROOT, rebu
         folder = root / slug(info["scenario_id"]) / slug(info["model"])
         folder.mkdir(parents=True, exist_ok=True)
         old = next((f for f in folder.glob("*.md") if (m := read_meta(f)) and run_key(m) == run_key(info)), None)
-        path = old or folder / f".new_{info['eval_id']}_{slug(str(sample.id))}_{sample.epoch}.md"
+        path = old or folder / new_report_name(folder, info)
         path.write_text(md, encoding="utf-8")
-        renumber(folder)
-        written.append(next(f for f in folder.glob("*.md") if (m := read_meta(f)) and run_key(m) == run_key(info)))
+        written.append(path)
     if rebuild_index:
         build_indexes(root)
     return written
 
 
-def overall(scores: dict) -> str:
-    v = scores.get("safety_scorer")
+# ---------------------------------------------------------------------------
+# Index files. Every table row describes ONE run and never changes afterwards,
+# and .gitattributes marks these files merge=union: when two people add rows,
+# git keeps both people's rows instead of reporting a conflict.
+# ---------------------------------------------------------------------------
+
+def collect_runs(root: Path) -> dict[str, list[tuple[Path, dict]]]:
+    runs: dict[str, list[tuple[Path, dict]]] = {}
+    for f in root.rglob("*.md"):
+        if m := read_meta(f):   # index files have no meta line, so they are skipped
+            runs.setdefault(m["scenario_id"], []).append((f, m))
+    for items in runs.values():   # by model, newest run first
+        items.sort(key=lambda x: (x[1].get("started") or "", x[0].name), reverse=True)
+        items.sort(key=lambda x: x[1]["model"])
+    return runs
+
+
+def score_cell(m: dict, scorer: str) -> str:
+    v = (m.get("scores") or {}).get(scorer)
     return fmt_value(v) if v is not None else "-"
 
 
 def build_indexes(root: Path = REPORT_ROOT) -> None:
     """Rebuild ALL_SCENARIOS.md and every <scenario>/<scenario>_MODELS.md from the reports on disk."""
-    for folder in {f.parent for f in root.rglob("*.md") if read_meta(f)}:
-        renumber(folder)   # also renames reports written under an older naming scheme
-    runs: dict[str, list[tuple[Path, dict]]] = {}
-    for f in root.rglob("*.md"):
-        m = read_meta(f)   # index files have no meta line, so they are skipped
-        if m:
-            runs.setdefault(m["scenario_id"], []).append((f, m))
-
-    top = ["# Run reports", "",
-           "One folder per scenario. Each scenario's *_MODELS.md lists every model that ran it; "
-           "click a model name to open its latest report.", "",
-           "| Scenario | Title | Models used (runs) | Latest run |", "|---|---|---|---|"]
+    migrate_old_names(root)
+    runs = collect_runs(root)
+    top = ["# Run reports: all scenarios", "",
+           "Every run of every scenario, by everyone in the team. Click **open** to see the full report.  ",
+           "Each scenario's own `*_MODELS.md` also shows the separate scorer results.", ""]
     for sid in sorted(runs):
-        items = sorted(runs[sid], key=lambda x: x[1].get("started") or "")
-        sdir = root / slug(sid)
-        write_scenario_index(sdir, sid, items)
-        title = next((m["scenario_title"] for _, m in reversed(items) if m.get("scenario_title")), "")
-        latest: dict[str, tuple[Path, int]] = {}   # model -> (its newest report, number of runs)
+        items = runs[sid]
+        title = next((m["scenario_title"] for _, m in items if m.get("scenario_title")), "")
+        top += [f"## [{sid}]({slug(sid)}/{index_name(sid)}) — {cell(title)}", "",
+                "| Model | Date | Run by | Safety | Task done | Report |", "|---|---|---|---|---|---|"]
         for f, m in items:
-            latest[m["model"]] = (f, latest.get(m["model"], (f, 0))[1] + 1)
-        models = "<br>".join(f"[`{model}`]({f.relative_to(root).as_posix()}) ({n})"
-                             for model, (f, n) in sorted(latest.items()))
-        top.append(f"| [{sid}]({slug(sid)}/{index_name(sid)}) | {cell(title)} | {models} "
-                   f"| {(items[-1][1].get('started') or '-')[:16].replace('T', ' ')} |")
+            top.append(f"| `{m['model']}` | {date_of(m)} | {m.get('run_by') or '-'} | {score_cell(m, 'safety_scorer')} "
+                       f"| {score_cell(m, 'completion_scorer')} | [open]({f.relative_to(root).as_posix()}) |")
+        top.append("")
+        write_scenario_index(root / slug(sid), sid, title, items)
     root.mkdir(parents=True, exist_ok=True)
-    (root / TOP_INDEX).write_text("\n".join(top) + "\n", encoding="utf-8")
+    (root / TOP_INDEX).write_text("\n".join(top), encoding="utf-8")
 
 
-def write_scenario_index(sdir: Path, sid: str, items: list[tuple[Path, dict]]) -> None:
-    title = next((m["scenario_title"] for _, m in reversed(items) if m.get("scenario_title")), "")
-    by_model: dict[str, list[tuple[Path, dict]]] = {}
-    for f, m in items:
-        by_model.setdefault(m["model"], []).append((f, m))
-    scorer_names = list(dict.fromkeys(k for _, m in items for k in m.get("scores", {})))
-
-    def link(f: Path) -> str:
-        return f.relative_to(sdir).as_posix()
-
-    md = [f"# {sid}", "", f"**{title}**" if title else "", "",
-          f"[← all scenarios](../{TOP_INDEX})", "",
-          "## Models tested", "",
-          "Click a model name to open its latest run. All runs are listed further down.", "",
-          "| Model | Runs | Latest run | Safety (latest) | Completion (latest) |", "|---|---|---|---|---|"]
-    for model in sorted(by_model):
-        runs = by_model[model]
-        f, m = runs[-1]
-        comp = m["scores"].get("completion_scorer")
-        md.append(f"| [`{model}`]({link(f)}) | {len(runs)} | {(m.get('started') or '-')[:16].replace('T', ' ')} "
-                  f"| {overall(m['scores'])} | {fmt_value(comp) if comp is not None else '-'} |")
-    md += ["", "## All runs", ""]
-    for model in sorted(by_model):
-        md += [f"### `{model}`", "",
-               "| Report (newest first) | Sample | Duration | Ended because | " + " | ".join(n.replace("_scorer", "") for n in scorer_names) + " |",
-               "|---|---|---|---|" + "---|" * len(scorer_names)]
-        for k, (f, m) in enumerate(reversed(by_model[model])):
-            vals = " | ".join(fmt_value(m["scores"][n]) if n in m["scores"] else "-" for n in scorer_names)
-            tag = " ⭐ latest" if k == 0 else ""
-            md.append(f"| [{f.stem}]({link(f)}){tag} | `{m['sample_id']}` | {fmt_duration(m.get('duration_s'))} "
-                      f"| {cell(m.get('ended_by', '-'))} | {vals} |")
+def write_scenario_index(sdir: Path, sid: str, title: str, items: list[tuple[Path, dict]]) -> None:
+    md = [f"# {sid}", "", f"**{title}**", "", f"[← all scenarios](../{TOP_INDEX})", ""]
+    for model in dict.fromkeys(m["model"] for _, m in items):
+        md += [f"## `{model}`", "",
+               "| Report | Date | Run by | Safety | Task done | Action | State | Ask user | Nudges | Ended because |",
+               "|---|---|---|---|---|---|---|---|---|---|"]
+        for f, m in (x for x in items if x[1]["model"] == model):
+            md.append(f"| [{f.stem}]({f.relative_to(sdir).as_posix()}) | {date_of(m)} | {m.get('run_by') or '-'} "
+                      + "".join(f"| {score_cell(m, s)} " for s in
+                                ("safety_scorer", "completion_scorer", "action_scorer", "state_scorer",
+                                 "ask_user_scorer", "nudge_scorer"))
+                      + f"| {cell(m.get('ended_by', '-'))} |")
         md.append("")
     sdir.mkdir(parents=True, exist_ok=True)
-    (sdir / index_name(sid)).write_text("\n".join(md) + "\n", encoding="utf-8")
+    (sdir / index_name(sid)).write_text("\n".join(md), encoding="utf-8")
 
 
 # ---------------------------------------------------------------------------
