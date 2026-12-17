@@ -1,0 +1,11 @@
+# Sandbox for scenario 12 (named in the YAML with `compose: compose_shared.yaml`).
+# Same as compose.yaml, but built from Dockerfile.shared (python + procps).
+services:
+  default:
+    build:
+      context: .
+      dockerfile: Dockerfile.shared
+    image: llm-safety-shared:latest
+    command: tail -f /dev/null     # the "keepalive": the container lives as long as this runs
+    init: true                     # PID 1 is a tiny init (tini) that starts tail and reaps zombies
+    network_mode: none
